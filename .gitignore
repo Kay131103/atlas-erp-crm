@@ -6,6 +6,9 @@ __pycache__/
 .venv/
 venv/
 
+# AgentOps local state
+agentops/agentops.db
+
 # Environments / secrets
 .env
 .env.*
