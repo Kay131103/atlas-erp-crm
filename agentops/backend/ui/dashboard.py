@@ -134,6 +134,9 @@ PAGE = """<!doctype html>
             <label data-mode="supervised" class="sel">supervised<br><span style="color:var(--dim)">writes need approval</span></label>
             <label data-mode="autonomous">autonomous<br><span style="color:var(--dim)">writes allowed</span></label>
           </div>
+          <label>Brain (planner)</label>
+          <select id="ag-brain"></select>
+          <div style="color:var(--dim);font-size:11px;margin-top:4px" id="ag-brain-note"></div>
           <label>MCP servers (click to toggle)</label>
           <div id="ag-servers"></div>
           <button class="btn" id="ag-create" style="margin-top:12px">Create agent</button>
@@ -269,9 +272,25 @@ $('ag-create').onclick = async () => {
   await api('/api/agents', { method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({ name: $('ag-name').value || 'agent-' + Date.now(),
       description: $('ag-desc').value, mode,
+      brain: $('ag-brain').value || 'deterministic',
       allowed_servers: servers.map(c => c) }) });
   loadAgents();
 };
+
+/* brains */
+async function loadBrains() {
+  try {
+    const brains = await api('/api/brains');
+    const sel = $('ag-brain');
+    const notes = { deterministic: 'always available (playbook planner)',
+      ollama: brains.ollama ? 'local LLM detected' : 'install + run Ollama locally; falls back to deterministic when offline',
+      gemini: brains.gemini ? 'free-tier API key detected' : 'set GEMINI_API_KEY; falls back to deterministic when absent' };
+    sel.innerHTML = Object.keys(brains).map(k =>
+      `<option value="${k}">${k}${brains[k] ? '' : ' (fallback)'}</option>`).join('');
+    $('ag-brain-note').textContent = notes[$('ag-brain').value] || '';
+    sel.onchange = () => $('ag-brain-note').textContent = notes[sel.value] || '';
+  } catch (_) { /* non-fatal */ }
+}
 
 /* agents list */
 async function loadAgents() {
@@ -423,6 +442,7 @@ async function boot() {
   state.servers = await api('/api/servers');
   renderRegistry(); renderServerChips();
   await loadAgents();
+  await loadBrains();
   setInterval(() => { api('/api/servers').then(s => { state.servers = s; renderRegistry(); renderServerChips(); }).catch(()=>{}); }, 15000);
 }
 boot();

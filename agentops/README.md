@@ -29,7 +29,7 @@ Startup automatically:
 |---|---|
 | MCP tool discovery (name, description, JSON schema, read/write) | `backend/registry.py` |
 | Permission-aware execution: read_only / supervised / autonomous, enforced server-side per tool call | `backend/permissions.py` |
-| Pluggable brain: deterministic planner v1; Ollama/Gemini adapters slot into the same interface | `backend/brain.py` |
+| Pluggable brain: deterministic planner v1; **Ollama + Gemini adapters** with graceful fallback — LLM unavailability never hard-fails the platform | `backend/brain.py` |
 | Execution runtime with traces in SQLite, SSE live timeline, human-approval interrupts (approve/deny) | `backend/runtime.py`, `backend/main.py` |
 | **Execution replay**: re-run a finished trace from recorded tool outputs — deterministic, no live calls — but permission and approval gates still apply (replay is *not* a governance bypass); replay-of-replay is refused | `backend/runtime.py` |
 | Dashboard: agents, registry, live timeline, trace history, replay badges | `backend/ui/dashboard.py` |
@@ -94,6 +94,21 @@ Registry tab for ad-hoc chaos.
 4. **Unreferenced `asyncio.create_task`** got GC'd mid-execution — fixed
    with strong task references.
 
+## Brains (planners)
+
+Agents pick a brain at creation time; availability is shown live on the form:
+
+| Brain | Needs | Behavior when unavailable |
+|---|---|---|
+| `deterministic` | nothing | playbook + keyword router, always works |
+| `ollama` | Ollama running locally (`ollama pull llama3.2`) | execution falls back to deterministic; a `fallback` event appears on the timeline |
+| `gemini` | `GEMINI_API_KEY` env var (free tier) | same graceful fallback |
+
+LLM brains emit a structured JSON plan (server/tool/args/reasoning) which
+is **validated against the discovered tool registry** — a hallucinated
+tool name is rejected and triggers fallback, never a bogus tool call.
+That validation is the point: LLM flexibility, MCP-grounded execution.
+
 ## Honest scope notes
 
 - v1 brain is deterministic (playbook + keyword router) — the point is the
@@ -101,5 +116,5 @@ Registry tab for ad-hoc chaos.
   via `brain.get_brain()` without touching the runtime.
 - One execution at a time is the tested path; concurrent runs work but the
   dashboard shows one timeline.
-- Eval lab, failure injection, and replay are done (see Eval Lab above);
-  LLM brains (Ollama/Gemini adapters) and multi-agent flows are next.
+- Eval lab, failure injection, replay, and LLM brain adapters are done;
+  multi-agent flows (supervisor delegating to sub-agents) are next.

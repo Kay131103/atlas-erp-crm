@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS agents (
     description TEXT NOT NULL DEFAULT '',
     mode TEXT NOT NULL DEFAULT 'supervised',
     allowed_servers TEXT NOT NULL DEFAULT '[]',
+    brain TEXT NOT NULL DEFAULT 'deterministic',
     created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS executions (
@@ -75,6 +76,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     cols = [r[1] for r in conn.execute("PRAGMA table_info(executions)")]
     if "replay_of" not in cols:
         conn.execute("ALTER TABLE executions ADD COLUMN replay_of TEXT")
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(agents)")]
+    if "brain" not in cols:
+        conn.execute("ALTER TABLE agents ADD COLUMN brain TEXT NOT NULL DEFAULT 'deterministic'")
 
 
 def new_id() -> str:
@@ -117,20 +121,23 @@ def get_server(server_id: str) -> dict | None:
 
 # ---- agents ----------------------------------------------------------------
 
-def create_agent(name: str, description: str, mode: str, allowed_servers: list[str]) -> dict:
+def create_agent(name: str, description: str, mode: str,
+                 allowed_servers: list[str], brain: str = "deterministic") -> dict:
     agent = {
         "id": new_id(),
         "name": name,
         "description": description,
         "mode": mode,
         "allowed_servers": allowed_servers,
+        "brain": brain,
         "created_at": now(),
     }
     with connect() as conn:
         conn.execute(
-            "INSERT INTO agents (id, name, description, mode, allowed_servers, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (agent["id"], name, description, mode, json.dumps(allowed_servers), agent["created_at"]),
+            "INSERT INTO agents (id, name, description, mode, allowed_servers, brain, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (agent["id"], name, description, mode, json.dumps(allowed_servers), brain,
+             agent["created_at"]),
         )
     return agent
 

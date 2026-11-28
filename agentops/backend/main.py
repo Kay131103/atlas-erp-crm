@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import db, registry
+from .brain import brain_health
 from .evals import run_eval
 from .runtime import MANAGER
 from .ui.dashboard import PAGE
@@ -120,13 +121,22 @@ class AgentIn(BaseModel):
     description: str = ""
     mode: str = "supervised"
     allowed_servers: list[str] = []
+    brain: str = "deterministic"
 
 
 @app.post("/api/agents")
 async def api_create_agent(agent: AgentIn) -> dict:
     if agent.mode not in ("read_only", "supervised", "autonomous"):
         raise HTTPException(422, "mode must be read_only | supervised | autonomous")
-    return db.create_agent(agent.name, agent.description, agent.mode, agent.allowed_servers)
+    if agent.brain not in ("deterministic", "ollama", "gemini"):
+        raise HTTPException(422, "brain must be deterministic | ollama | gemini")
+    return db.create_agent(agent.name, agent.description, agent.mode,
+                           agent.allowed_servers, agent.brain)
+
+
+@app.get("/api/brains")
+async def api_brains() -> dict:
+    return await brain_health()
 
 
 @app.get("/api/agents")

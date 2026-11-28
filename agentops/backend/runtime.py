@@ -87,7 +87,11 @@ class ExecutionManager:
         permissions = AgentPermissions(
             mode=agent["mode"], allowed_servers=agent["allowed_servers"]
         )
-        brain = get_brain("deterministic")
+        try:
+            brain = get_brain(agent.get("brain") or "deterministic")
+        except ValueError as exc:   # e.g. GEMINI_API_KEY missing — never hard-fail
+            self._log(f"brain unavailable ({exc}); using deterministic")
+            brain = get_brain("deterministic")
 
         # Discover tools across the agent's servers.
         available: dict[str, list[dict]] = {}
@@ -106,10 +110,26 @@ class ExecutionManager:
         else:
             try:
                 plan = await brain.plan(execution["task"], available)
-            except Exception as exc:  # planning failure
-                db.update_execution(exec_id, status="failed", finished_at=db.now())
-                await self._emit(exec_id, {"type": "execution", "status": "failed", "detail": str(exc)})
-                return
+            except Exception as exc:
+                # LLM brains never hard-fail the platform: fall back to the
+                # deterministic planner and say so on the timeline.
+                if brain.name == "deterministic":
+                    db.update_execution(exec_id, status="failed", finished_at=db.now())
+                    await self._emit(exec_id, {"type": "execution", "status": "failed",
+                                               "detail": f"planning failed: {exc}"})
+                    return
+                fallback_detail = (f"brain '{brain.name}' failed ({str(exc)[:120]}) — "
+                                   "falling back to deterministic planner")
+                self._log(fallback_detail + f" exec={exec_id}")
+                await self._emit(exec_id, {"type": "step", "seq": -1, "status": "fallback",
+                                           "detail": fallback_detail})
+                try:
+                    plan = await get_brain("deterministic").plan(execution["task"], available)
+                except Exception as exc2:
+                    db.update_execution(exec_id, status="failed", finished_at=db.now())
+                    await self._emit(exec_id, {"type": "execution", "status": "failed",
+                                               "detail": f"fallback planning failed: {exc2}"})
+                    return
 
         db.update_execution(exec_id, plan=[step.__dict__ for step in plan])
         await self._emit(exec_id, {"type": "execution", "status": "running",
