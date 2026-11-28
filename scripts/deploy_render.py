@@ -4,6 +4,8 @@
 
 Idempotent: if a service named atlas-erp-crm-mcp already exists, it just
 reports its URL and latest deploy. Config mirrors render.yaml.
+Set TRIGGER_DEPLOY=1 to also trigger a fresh deploy (needed because
+public-repo services get no auto-deploys from pushes).
 """
 
 from __future__ import annotations
@@ -66,7 +68,7 @@ def main() -> None:
             "serviceDetails": {
                 "runtime": "python",
                 "plan": "free",
-                "healthCheckPath": "/",
+                "healthCheckPath": "/health",
                 "envSpecificDetails": {
                     "buildCommand": "pip install -r requirements.txt",
                     "startCommand": "python server_http.py",
@@ -83,6 +85,10 @@ def main() -> None:
     print(f"url: {url}")
 
     # Wait for the latest deploy to go live (first create auto-deploys).
+    if os.environ.get("TRIGGER_DEPLOY"):
+        deploys = api(key, "POST", f"/services/{service['id']}/deploys", {"clearCache": "do_not_clear"})
+        deploy = deploys["deploy"] if "deploy" in deploys else deploys
+        print(f"triggered deploy: {deploy['id']}")
     for _ in range(60):
         deploys = api(key, "GET", f"/services/{service['id']}/deploys")
         deploy = deploys[0]["deploy"] if deploys and isinstance(deploys[0], dict) and "deploy" in deploys[0] else None

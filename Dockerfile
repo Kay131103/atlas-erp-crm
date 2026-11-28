@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY guardrails.py .
 COPY server_http.py .
+COPY web_ui.py .
 COPY mock_erp/ mock_erp/
 COPY mcp_server/ mcp_server/
 

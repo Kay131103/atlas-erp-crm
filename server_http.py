@@ -18,22 +18,28 @@ from __future__ import annotations
 import os
 
 import uvicorn
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
 
 from mcp.server.transport_security import TransportSecuritySettings
 
 from mcp_server.server import mcp
+from web_ui import PAGE
 
 
 async def health(_request):
-    """Root health endpoint for hosting platforms."""
+    """Health endpoint for hosting platforms."""
     return JSONResponse({
         "status": "ok",
         "server": "atlas-erp-crm",
         "transport": "streamable-http",
         "endpoint": "/mcp",
     })
+
+
+async def home(_request):
+    """Browser UI: MCP playground talking to same-origin /mcp."""
+    return HTMLResponse(PAGE)
 
 
 def build_app():
@@ -58,7 +64,8 @@ def build_app():
         ],
     )
     app = mcp.streamable_http_app()
-    app.routes.append(Route("/", health, methods=["GET"]))
+    app.routes.append(Route("/", home, methods=["GET"]))
+    app.routes.append(Route("/health", health, methods=["GET"]))
     return app
 
 
