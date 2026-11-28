@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import db, registry
+from .evals import run_eval
 from .runtime import MANAGER
 from .ui.dashboard import PAGE
 
@@ -72,7 +73,32 @@ async def health() -> JSONResponse:
 
 @app.get("/api/servers")
 async def api_servers() -> list[dict]:
-    return db.list_servers()
+    servers = db.list_servers()
+    for s in servers:
+        s["chaos"] = registry.is_chaos(s["url"])
+    return servers
+
+
+class ChaosIn(BaseModel):
+    server_id: str
+
+
+@app.post("/api/chaos")
+async def api_chaos(body: ChaosIn) -> dict:
+    """Toggle simulated outage: server looks healthy, tool calls fail."""
+    server = db.get_server(body.server_id)
+    if not server:
+        raise HTTPException(404, "unknown server")
+    if registry.is_chaos(server["url"]):
+        registry.clear_chaos(server["url"])
+        return {"server": body.server_id, "chaos": False}
+    registry.set_chaos(server["url"])
+    return {"server": body.server_id, "chaos": True}
+
+
+@app.post("/api/evals/run")
+async def api_run_evals() -> dict:
+    return await run_eval()
 
 
 @app.post("/api/servers/{server_id}/refresh")

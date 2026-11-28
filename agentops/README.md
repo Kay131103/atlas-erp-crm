@@ -59,6 +59,40 @@ Startup automatically:
 Atlas (remote)  GitHub-mock (:8765)  Filesystem-mock (:8766)
 ```
 
+## Eval Lab (built-in)
+
+The dashboard's **Eval Lab** tab runs a 7-scenario suite through the real
+pipeline and grades outcomes:
+
+| ID | What it proves |
+|---|---|
+| E1 | read-only routing (credit question → cross-system query) |
+| E2 | approval-gated write: agent pauses → human approves → **remote Atlas still enforces its own policy** (refusal recorded on the trace) |
+| E3 | GitHub-mock issue creation through the same approval gate |
+| E4 | filesystem inspection |
+| E5 | fallback tool routing with argument concretization |
+| E6 | defense-in-depth refusal (mid-market tier → Atlas tier policy refuses after approval) |
+| E7 | **chaos**: simulated outage — server looks healthy, calls fail, agent degrades gracefully |
+
+Metrics: pass rate, tool-selection accuracy, intervention rate, avg step
+latency. There's also a per-server "Simulate outage" toggle in the
+Registry tab for ad-hoc chaos.
+
+## Bugs the eval suite caught (the good interview stories)
+
+1. **Event-loop starvation** — the eval resolved approvals in a tight spin
+   (`resolve → continue` with no `await`), starving the very runtime task
+   it was unblocking: 72,082 resolve attempts for 4 approvals, waits of
+   ~87s. Fix: resolve, then explicitly `await asyncio.sleep(0.5)` so the
+   paused runtime gets loop cycles. Diagnosed with a `py-spy` stack dump.
+2. **Opaque exception groups** — errors raised *inside* the MCP client
+   context get repackaged by anyio's TaskGroup, hiding real causes.
+   Fix: raise after the context exits + flatten ExceptionGroups.
+3. **A wedged MCP call hung forever** (the SDK's 300s SSE read timeout).
+   Fix: hard 60s cap per call so hangs become recorded step errors.
+4. **Unreferenced `asyncio.create_task`** got GC'd mid-execution — fixed
+   with strong task references.
+
 ## Honest scope notes
 
 - v1 brain is deterministic (playbook + keyword router) — the point is the
@@ -66,5 +100,5 @@ Atlas (remote)  GitHub-mock (:8765)  Filesystem-mock (:8766)
   via `brain.get_brain()` without touching the runtime.
 - One execution at a time is the tested path; concurrent runs work but the
   dashboard shows one timeline.
-- Eval lab, failure injection, and replay are the next milestones
-  (the runtime already records everything needed for them).
+- Eval lab, failure injection, and replay are done (see Eval Lab above);
+  LLM brains (Ollama/Gemini adapters) and multi-agent flows are next.

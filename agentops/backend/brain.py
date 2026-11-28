@@ -90,9 +90,10 @@ class DeterministicBrain:
             return [self._concretize(s, task) for s in best]
 
         # 2. Generic fallback: pick the single tool whose name/description
-        #    best matches the task text.
+        #    best matches the task text, then fill arguments the same way
+        #    playbooks do.
         step = self._best_single_tool(task_lower, tools)
-        return [step] if step else []
+        return [self._concretize(step, task)] if step else []
 
     def _concretize(self, step: Step, task: str) -> Step:
         """Fill in arguments from the task text where deterministically possible."""

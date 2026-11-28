@@ -110,6 +110,7 @@ PAGE = """<!doctype html>
     <button class="nav-item" data-tab="registry">MCP Registry</button>
     <button class="nav-item" data-tab="timeline">Execution Timeline</button>
     <button class="nav-item" data-tab="traces">Traces</button>
+    <button class="nav-item" data-tab="evals">Eval Lab</button>
   </nav>
   <main>
     <!-- AGENTS -->
@@ -171,6 +172,28 @@ PAGE = """<!doctype html>
       <div class="page-sub">Every persisted execution. Click to inspect steps in the Timeline.</div>
       <div class="panel"><div id="trace-list"></div></div>
     </section>
+
+    <!-- EVAL LAB -->
+    <section id="tab-evals" class="hidden">
+      <h2 class="page">Eval Lab</h2>
+      <div class="page-sub">Runs a 7-scenario suite through the real pipeline — including approval gates, guardrail refusals, and a chaos outage.</div>
+      <div class="cards">
+        <div class="stat"><div class="v" id="ev-pass">—</div><div class="k">Pass rate</div></div>
+        <div class="stat"><div class="v" id="ev-routing">—</div><div class="k">Tool selection</div></div>
+        <div class="stat"><div class="v" id="ev-interv">—</div><div class="k">Intervention rate</div></div>
+        <div class="stat"><div class="v" id="ev-lat">—</div><div class="k">Avg step latency</div></div>
+      </div>
+      <div class="panel">
+        <h3>Dataset</h3>
+        <div style="color:var(--dim);font-size:12.5px;margin-bottom:12px">
+          E1 read-only routing · E2 approval-gated write · E3 GitHub issue · E4 filesystem ·
+          E5 fallback routing · E6 guardrail refusal (defense-in-depth) · E7 chaos outage (graceful degradation)
+        </div>
+        <button class="btn" id="ev-run">Run eval suite</button>
+        <span id="ev-status" style="color:var(--dim);font-size:12px;margin-left:10px"></span>
+        <div id="ev-results" style="margin-top:14px"></div>
+      </div>
+    </section>
   </main>
 </div>
 <script>
@@ -201,11 +224,20 @@ function renderRegistry() {
     const div = document.createElement('div');
     div.className = 'panel';
     const up = s.status === 'connected';
-    div.innerHTML = `<h3 style="color:var(--text)"><span class="dot ${up ? 'up' : ''}"></span> ${esc(s.name)}</h3>
+    div.innerHTML = `<h3 style="color:var(--text)"><span class="dot ${up ? 'up' : ''}"></span> ${esc(s.name)}
+        ${s.chaos ? '<span class="badge error" style="margin-left:8px">CHAOS: outage simulated</span>' : ''}</h3>
       <div style="color:var(--dim);font-size:12px;margin-bottom:8px">${esc(s.url)} · ${up ? s.tools.length + ' tools' : esc(s.status)}</div>
       <div>${(s.tools || []).map(t =>
-        `<div class="tool-line">${esc(t.name)}<span class="tag">${t.kind}</span></div>`).join('')}</div>`;
+        `<div class="tool-line">${esc(t.name)}<span class="tag">${t.kind}</span></div>`).join('')}</div>
+      <button class="btn ghost" style="margin-top:10px;font-size:12px" data-chaos="${esc(s.id)}">
+        ${s.chaos ? 'Restore server' : 'Simulate outage'}</button>`;
     grid.appendChild(div);
+  });
+  grid.querySelectorAll('[data-chaos]').forEach(b => b.onclick = async () => {
+    await api('/api/chaos', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({server_id: b.dataset.chaos})});
+    state.servers = await api('/api/servers');
+    renderRegistry(); renderServerChips();
   });
   const tools = state.servers.reduce((n, s) => n + (s.tools ? s.tools.length : 0), 0);
   $('stat-servers').textContent = state.servers.length;
@@ -310,6 +342,35 @@ function stream(execId) {
     }
   };
 }
+
+/* eval lab */
+$('ev-run').onclick = async () => {
+  const btn = $('ev-run');
+  btn.disabled = true;
+  $('ev-status').textContent = 'running suite… (~60s: includes remote Atlas calls + approval pauses)';
+  $('ev-results').innerHTML = '';
+  try {
+    const report = await fetch('/api/evals/run', {method: 'POST'}).then(r => r.json());
+    $('ev-pass').textContent = Math.round(report.pass_rate * 100) + '%';
+    $('ev-routing').textContent = Math.round(report.tool_selection_accuracy * 100) + '%';
+    $('ev-interv').textContent = Math.round(report.intervention_rate * 100) + '%';
+    $('ev-lat').textContent = report.avg_latency_ms != null ? report.avg_latency_ms + ' ms' : '—';
+    $('ev-results').innerHTML = report.results.map(r => {
+      const checks = r.checks.map(c =>
+        `<span style="color:${c.passed ? 'var(--ok)' : 'var(--bad)'}">${c.passed ? '✓' : '✗'} ${c.name}</span>`
+      ).join(' · ');
+      return `<div class="step"><div class="head">
+        <span class="tool">${esc(r.id)}</span>
+        <span class="badge ${r.passed ? 'success' : 'error'}">${r.passed ? 'PASS' : 'FAIL'}</span></div>
+        <div class="reason">${esc(r.task)}</div>
+        <div style="font-size:12px;margin-top:6px">${checks}</div></div>`;
+    }).join('');
+    $('ev-status').textContent = `done — ${report.passed}/${report.scenarios} passed`;
+  } catch (e) {
+    $('ev-status').textContent = 'failed: ' + e.message;
+  }
+  btn.disabled = false;
+};
 
 /* traces */
 async function loadTraces() {

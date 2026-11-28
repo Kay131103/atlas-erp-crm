@@ -9,6 +9,7 @@ stateless and demo-friendly. Swap for pooled sessions under load.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Any
 
@@ -60,14 +61,66 @@ async def discover(url: str) -> list[dict[str, Any]]:
             return [_tool_payload(t) for t in response.tools]
 
 
-async def call_tool(url: str, tool_name: str, arguments: dict) -> str:
-    """Invoke one tool on a server and return the primary text result."""
+async def _invoke(url: str, tool_name: str, arguments: dict):
+    """One fresh MCP session; returns the raw CallToolResult."""
     async with streamablehttp_client(url) as (read, write, _):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            result = await session.call_tool(tool_name, arguments or {})
-            if result.isError:
-                raise RuntimeError(result.content[0].text if result.content else "tool error")
-            if result.content and getattr(result.content[0], "text", None):
-                return result.content[0].text
-            return "tool completed without text output"
+            return await session.call_tool(tool_name, arguments or {})
+
+
+def _unwrap_exceptions(exc: "BaseExceptionGroup") -> str:
+    """anyio TaskGroups wrap real errors as ExceptionGroups — flatten them."""
+    parts = []
+    for sub in exc.exceptions:
+        parts.append(str(sub) if not isinstance(sub, BaseExceptionGroup)
+                     else _unwrap_exceptions(sub))
+    return "; ".join(parts)
+
+
+async def call_tool(url: str, tool_name: str, arguments: dict) -> str:
+    """Invoke one tool on a server and return the primary text result.
+
+    Errors are raised AFTER the client contexts exit so anyio doesn't
+    repackage them as opaque ExceptionGroups, and the whole call is capped
+    at 60s so a wedged transport becomes a recorded step error, not a hang.
+    """
+    if url in CHAOS["fail_urls"]:
+        raise ConnectionError(
+            f"simulated outage: MCP server at {url} unavailable (chaos injection)"
+        )
+    try:
+        result = await asyncio.wait_for(
+            _invoke(url, tool_name, arguments), timeout=60
+        )
+    except asyncio.TimeoutError:
+        raise RuntimeError(f"MCP call '{tool_name}' timed out after 60s ({url})")
+    except BaseExceptionGroup as eg:
+        raise RuntimeError(_unwrap_exceptions(eg))
+    if result.isError:
+        raise RuntimeError(result.content[0].text if result.content else "tool error")
+    if result.content and getattr(result.content[0], "text", None):
+        return result.content[0].text
+    return "tool completed without text output"
+
+
+# ---- failure injection (chaos) ----------------------------------------------
+# Servers here LOOK healthy (discovery succeeds) but their tool calls fail —
+# the realistic enterprise failure mode. Used by the Eval Lab.
+
+CHAOS: dict[str, set[str]] = {"fail_urls": set()}
+
+
+def set_chaos(url: str) -> None:
+    CHAOS["fail_urls"].add(url)
+
+
+def clear_chaos(url: str | None = None) -> None:
+    if url is None:
+        CHAOS["fail_urls"].clear()
+    else:
+        CHAOS["fail_urls"].discard(url)
+
+
+def is_chaos(url: str) -> bool:
+    return url in CHAOS["fail_urls"]

@@ -200,8 +200,13 @@ def add_step(exec_id: str, seq: int, server: str, tool: str, args: dict,
 def update_step(step_id: str, **fields) -> None:
     sets, vals = [], []
     for key, value in fields.items():
+        # *_json columns are always stored as JSON, even when the value is
+        # a plain string (tool outputs are text).
+        if key.endswith("_json") or isinstance(value, (dict, list)):
+            vals.append(json.dumps(value))
+        else:
+            vals.append(value)
         sets.append(f"{key} = ?")
-        vals.append(json.dumps(value) if isinstance(value, (dict, list)) else value)
     vals.append(step_id)
     with connect() as conn:
         conn.execute(f"UPDATE steps SET {', '.join(sets)} WHERE id = ?", vals)
@@ -216,6 +221,9 @@ def list_steps(exec_id: str) -> list[dict]:
     for r in rows:
         d = dict(r)
         d["args"] = json.loads(d.pop("args_json"))
-        d["result"] = json.loads(d["result_json"]) if d["result_json"] else None
+        try:
+            d["result"] = json.loads(d["result_json"]) if d["result_json"] else None
+        except json.JSONDecodeError:
+            d["result"] = d["result_json"]   # legacy/plain-text results
         steps.append(d)
     return steps

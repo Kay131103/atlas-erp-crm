@@ -53,17 +53,26 @@ class ExecutionManager:
 
     # ---- approvals ---------------------------------------------------------
 
+    def _log(self, msg: str) -> None:
+        import sys
+        print(f"[runtime] {msg}", file=sys.stderr, flush=True)
+
     async def wait_approval(self, exec_id: str) -> str:
+        import time
+        started = time.time()
+        self._log(f"APPROVAL WAIT start exec={exec_id}")
         event = asyncio.Event()
         self._approval_events[exec_id] = event
         try:
             await event.wait()
         finally:
             self._approval_events.pop(exec_id, None)
+        self._log(f"APPROVAL RESOLVED exec={exec_id} after {time.time() - started:.1f}s")
         return self._decisions.pop(exec_id, "deny")
 
     def resolve_approval(self, exec_id: str, decision: str) -> bool:
         event = self._approval_events.get(exec_id)
+        self._log(f"RESOLVE ATTEMPT exec={exec_id} event_registered={event is not None}")
         if event is None:
             return False
         self._decisions[exec_id] = decision
@@ -96,6 +105,19 @@ class ExecutionManager:
         await self._emit(exec_id, {"type": "execution", "status": "running",
                                    "plan": [s.__dict__ for s in plan]})
 
+        try:
+            await self._run_steps(exec_id, plan, permissions)
+        finally:
+            # Always finalize — a post-processing crash must never leave an
+            # execution stuck in 'running'.
+            final = db.get_execution(exec_id)
+            steps = db.list_steps(exec_id)
+            failed = any(s["status"] == "error" for s in steps)
+            status = "failed" if failed else "completed"
+            db.update_execution(exec_id, status=status, finished_at=db.now())
+            await self._emit(exec_id, {"type": "execution", "status": status})
+
+    async def _run_steps(self, exec_id: str, plan, permissions: AgentPermissions) -> None:
         for seq, step in enumerate(plan):
             server = db.get_server(step.server)
             tool = next((t for t in server["tools"] if t["name"] == step.tool), None) if server else None
@@ -157,13 +179,6 @@ class ExecutionManager:
                 await self._emit(exec_id, {"type": "step", "seq": seq, "step_id": step_id,
                                            "status": "error", "error": str(exc),
                                            "latency_ms": latency})
-
-        final = db.get_execution(exec_id)
-        steps = db.list_steps(exec_id)
-        failed = any(s["status"] == "error" for s in steps)
-        status = "failed" if failed else "completed"
-        db.update_execution(exec_id, status=status, finished_at=db.now())
-        await self._emit(exec_id, {"type": "execution", "status": status})
 
 
 MANAGER = ExecutionManager()
