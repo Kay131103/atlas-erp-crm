@@ -21,6 +21,8 @@ import uvicorn
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from mcp.server.transport_security import TransportSecuritySettings
+
 from mcp_server.server import mcp
 
 
@@ -35,6 +37,20 @@ async def health(_request):
 
 
 def build_app():
+    # Public hosting: the MCP SDK's DNS-rebind protection rejects unknown
+    # Host headers by default (localhost-only). Allow the platform domain
+    # while keeping local development hosts working.
+    mcp.settings.transport_security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", "*.onrender.com"],
+        allowed_origins=[
+            "http://127.0.0.1:*",
+            "http://localhost:*",
+            "http://[::1]:*",
+            "https://atlas-erp-crm-mcp.onrender.com",
+            "https://*.onrender.com",
+        ],
+    )
     app = mcp.streamable_http_app()
     app.routes.append(Route("/", health, methods=["GET"]))
     return app
