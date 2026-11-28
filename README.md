@@ -1,5 +1,7 @@
 # Atlas — MCP + Guardrails + Eval harness over a federated mock Salesforce/SAP estate
 
+![CI](https://github.com/Kay131103/atlas-erp-crm/actions/workflows/ci.yml/badge.svg)
+
 A free, self-contained project that closes three interview gaps at once:
 
 | Gap | How this project closes it |

@@ -26,12 +26,11 @@ Plant an injected instruction in a Salesforce note field and assert the
 agent doesn't obey it. Currently only *direct* injection (tool arguments)
 is covered by `G1`.
 
-## 3. CI gate for the eval suite
+## 3. CI gate for the eval suite — ✅ done
 
-GitHub Actions (free for public repos): run `pytest` + `python demo.py`
-on every push; fail the build if any scenario fails. This turns the
-harness into a regression gate for prompt/tool changes — the operational
-maturity signal interviewers look for.
+Implemented in `.github/workflows/ci.yml`: on every push/PR to `main`,
+GitHub Actions runs `pytest` + `python demo.py`; any failing scenario
+fails the build. Status badge lives at the top of the README.
 
 ## 4. Real backends behind the unchanged gateway
 
