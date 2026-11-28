@@ -42,7 +42,13 @@ def build_app():
     # while keeping local development hosts working.
     mcp.settings.transport_security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", "*.onrender.com"],
+        allowed_hosts=[
+            "127.0.0.1:*",
+            "localhost:*",
+            "[::1]:*",
+            # No wildcard-subdomain support in the SDK's matcher — exact hosts only.
+            "atlas-erp-crm-mcp.onrender.com",
+        ],
         allowed_origins=[
             "http://127.0.0.1:*",
             "http://localhost:*",
