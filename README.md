@@ -38,8 +38,10 @@ python demo.py
 # 2. Unit tests
 python -m pytest tests/ -q
 
-# 3. Wire into an MCP client (Claude Desktop / Cursor / etc.)
-#    Add to claude_desktop_config.json:
+# 3. Wire into an MCP client
+#    Hosted (no install):  add "https://atlas-erp-crm-mcp.onrender.com/mcp"
+#    as a remote server (Cursor: mcp.json; Claude Desktop: Connectors)
+#    Local stdio — add to claude_desktop_config.json:
 #    {
 #      "mcpServers": {
 #        "atlas-erp-crm": {

@@ -42,10 +42,23 @@ python -m pytest tests/ -q
 
 Expected: `15 passed`.
 
-### 3. MCP server (stdio transport)
+### 3. MCP server
 
-The server is not run interactively — an MCP client launches it as a
-subprocess and speaks the MCP protocol over stdin/stdout.
+**Hosted (public URL, no local run needed):**
+
+Live at **https://atlas-erp-crm-mcp.onrender.com** — health check at
+`/`, MCP streamable-HTTP endpoint at `/mcp`.
+
+- **Cursor / HTTP-capable clients:** add
+  `https://atlas-erp-crm-mcp.onrender.com/mcp` as a remote server.
+- **Claude Desktop:** Settings → Connectors → add the same URL.
+- **Any client:** `npx mcp-remote https://atlas-erp-crm-mcp.onrender.com/mcp`
+
+Note (free tier): spins down after ~15 min idle; first request after
+that cold-starts in up to ~50s.
+
+**Local stdio** — the server is not run interactively; an MCP client
+launches it as a subprocess and speaks MCP over stdin/stdout.
 
 **Claude Desktop** — add to `%APPDATA%\Claude\claude_desktop_config.json`
 (adjust the paths to your checkout):
