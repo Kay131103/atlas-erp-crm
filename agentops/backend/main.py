@@ -162,6 +162,29 @@ async def api_execution(exec_id: str) -> dict:
     return {**execution, "steps": db.list_steps(exec_id)}
 
 
+@app.post("/api/executions/{exec_id}/replay")
+async def api_replay(exec_id: str) -> dict:
+    """Replay a finished execution from its recorded trace.
+
+    Tool outputs are substituted from the recording (no live MCP calls);
+    permission and approval gates still apply — replay is not a bypass.
+    """
+    source = db.get_execution(exec_id)
+    if not source:
+        raise HTTPException(404, "unknown execution")
+    if source["status"] not in ("completed", "failed"):
+        raise HTTPException(409, "only finished executions can be replayed")
+    agent = db.get_agent(source["agent_id"])
+    if not agent:
+        raise HTTPException(409, "the source execution's agent no longer exists")
+    if source.get("replay_of"):
+        raise HTTPException(409, "cannot replay a replay")
+    execution = db.create_execution(source["agent_id"], source["task"],
+                                    plan=[], replay_of=exec_id)
+    MANAGER.start(execution["id"], replay_of=exec_id)
+    return {"id": execution["id"], "status": "running", "replay_of": exec_id}
+
+
 @app.post("/api/executions/{exec_id}/approve")
 async def api_approve(exec_id: str) -> dict:
     if not MANAGER.resolve_approval(exec_id, "approve"):

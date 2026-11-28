@@ -31,7 +31,8 @@ Startup automatically:
 | Permission-aware execution: read_only / supervised / autonomous, enforced server-side per tool call | `backend/permissions.py` |
 | Pluggable brain: deterministic planner v1; Ollama/Gemini adapters slot into the same interface | `backend/brain.py` |
 | Execution runtime with traces in SQLite, SSE live timeline, human-approval interrupts (approve/deny) | `backend/runtime.py`, `backend/main.py` |
-| Dashboard: agents, registry, live timeline, trace history | `backend/ui/dashboard.py` |
+| **Execution replay**: re-run a finished trace from recorded tool outputs — deterministic, no live calls — but permission and approval gates still apply (replay is *not* a governance bypass); replay-of-replay is refused | `backend/runtime.py` |
+| Dashboard: agents, registry, live timeline, trace history, replay badges | `backend/ui/dashboard.py` |
 | Mock MCP servers (GitHub CI/issues, sandboxed filesystem with traversal protection) | `servers/` |
 
 ## Demo walk-through (2 minutes)

@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS executions (
     status TEXT NOT NULL DEFAULT 'running',
     started_at REAL NOT NULL,
     finished_at REAL,
-    plan_json TEXT NOT NULL DEFAULT '[]'
+    plan_json TEXT NOT NULL DEFAULT '[]',
+    replay_of TEXT
 );
 CREATE TABLE IF NOT EXISTS steps (
     id TEXT PRIMARY KEY,
@@ -66,6 +67,14 @@ def connect() -> sqlite3.Connection:
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(_SCHEMA)
+        _migrate(conn)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Lightweight column migrations for evolving the local dev DB."""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(executions)")]
+    if "replay_of" not in cols:
+        conn.execute("ALTER TABLE executions ADD COLUMN replay_of TEXT")
 
 
 def new_id() -> str:
@@ -142,14 +151,15 @@ def get_agent(agent_id: str) -> dict | None:
 
 # ---- executions & steps ----------------------------------------------------
 
-def create_execution(agent_id: str, task: str, plan: list) -> dict:
+def create_execution(agent_id: str, task: str, plan: list,
+                     replay_of: str | None = None) -> dict:
     ex = {"id": new_id(), "agent_id": agent_id, "task": task, "status": "running",
-          "started_at": now(), "plan": plan}
+          "started_at": now(), "plan": plan, "replay_of": replay_of}
     with connect() as conn:
         conn.execute(
-            "INSERT INTO executions (id, agent_id, task, status, started_at, plan_json) "
-            "VALUES (?, ?, ?, 'running', ?, ?)",
-            (ex["id"], agent_id, task, ex["started_at"], json.dumps(plan)),
+            "INSERT INTO executions (id, agent_id, task, status, started_at, plan_json, replay_of) "
+            "VALUES (?, ?, ?, 'running', ?, ?, ?)",
+            (ex["id"], agent_id, task, ex["started_at"], json.dumps(plan), replay_of),
         )
     return ex
 
@@ -179,7 +189,7 @@ def get_execution(exec_id: str) -> dict | None:
 def list_executions() -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT id, agent_id, task, status, started_at, finished_at "
+            "SELECT id, agent_id, task, status, started_at, finished_at, replay_of "
             "FROM executions ORDER BY started_at DESC LIMIT 50"
         ).fetchall()
     return [dict(r) for r in rows]

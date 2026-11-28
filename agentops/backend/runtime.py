@@ -16,7 +16,7 @@ import asyncio
 import json
 
 from . import db
-from .brain import get_brain
+from .brain import Step, get_brain
 from .permissions import AgentPermissions
 from .registry import call_tool
 
@@ -30,8 +30,8 @@ class ExecutionManager:
 
     # ---- task lifecycle ----------------------------------------------------
 
-    def start(self, exec_id: str) -> asyncio.Task:
-        task = asyncio.create_task(self.run(exec_id))
+    def start(self, exec_id: str, replay_of: str | None = None) -> asyncio.Task:
+        task = asyncio.create_task(self.run(exec_id, replay_of))
         self._tasks[exec_id] = task
         task.add_done_callback(lambda _t, _id=exec_id: self._tasks.pop(_id, None))
         return task
@@ -81,7 +81,7 @@ class ExecutionManager:
 
     # ---- the loop ----------------------------------------------------------
 
-    async def run(self, exec_id: str) -> None:
+    async def run(self, exec_id: str, replay_of: str | None = None) -> None:
         execution = db.get_execution(exec_id)
         agent = db.get_agent(execution["agent_id"])
         permissions = AgentPermissions(
@@ -94,19 +94,32 @@ class ExecutionManager:
         for server in db.list_servers():
             if server["status"] == "connected":
                 available[server["id"]] = server["tools"]
-        try:
-            plan = await brain.plan(execution["task"], available)
-        except Exception as exc:  # planning failure
-            db.update_execution(exec_id, status="failed", finished_at=db.now())
-            await self._emit(exec_id, {"type": "execution", "status": "failed", "detail": str(exc)})
-            return
+
+        if replay_of:
+            # REPLAY: the plan and every tool output come from the recorded
+            # trace — deterministic, no live MCP calls. Permission and
+            # approval gates still apply: replay is not a governance bypass.
+            source_steps = db.list_steps(replay_of)
+            plan = [Step(s["server"], s["tool"], dict(s["args"]),
+                         "[replay] " + (s["reasoning"] or "recorded step"))
+                    for s in source_steps]
+        else:
+            try:
+                plan = await brain.plan(execution["task"], available)
+            except Exception as exc:  # planning failure
+                db.update_execution(exec_id, status="failed", finished_at=db.now())
+                await self._emit(exec_id, {"type": "execution", "status": "failed", "detail": str(exc)})
+                return
 
         db.update_execution(exec_id, plan=[step.__dict__ for step in plan])
         await self._emit(exec_id, {"type": "execution", "status": "running",
-                                   "plan": [s.__dict__ for s in plan]})
+                                   "plan": [s.__dict__ for s in plan],
+                                   "replay_of": replay_of})
 
         try:
-            await self._run_steps(exec_id, plan, permissions)
+            await self._run_steps(exec_id, plan, permissions,
+                                  replay_of=replay_of, source_steps=(
+                                      source_steps if replay_of else None))
         finally:
             # Always finalize — a post-processing crash must never leave an
             # execution stuck in 'running'.
@@ -117,7 +130,9 @@ class ExecutionManager:
             db.update_execution(exec_id, status=status, finished_at=db.now())
             await self._emit(exec_id, {"type": "execution", "status": status})
 
-    async def _run_steps(self, exec_id: str, plan, permissions: AgentPermissions) -> None:
+    async def _run_steps(self, exec_id: str, plan, permissions: AgentPermissions,
+                         replay_of: str | None = None,
+                         source_steps: list[dict] | None = None) -> None:
         for seq, step in enumerate(plan):
             server = db.get_server(step.server)
             tool = next((t for t in server["tools"] if t["name"] == step.tool), None) if server else None
@@ -160,19 +175,39 @@ class ExecutionManager:
                 await self._emit(exec_id, {"type": "step", "seq": seq, "step_id": step_id,
                                            "status": "approved"})
 
-            # 3. Invoke the MCP tool
+            # 3. Invoke the MCP tool — or, in replay, substitute the
+            # recorded output from the source trace (no live calls).
             db.update_step(step_id, status="running")
             await self._emit(exec_id, {"type": "step", "seq": seq, "step_id": step_id,
                                        "status": "running"})
             started = db.now()
             try:
-                result = await call_tool(server["url"], step.tool, step.args)
-                latency = int((db.now() - started) * 1000)
-                db.update_step(step_id, status="success", result_json=result,
-                               latency_ms=latency)
-                await self._emit(exec_id, {"type": "step", "seq": seq, "step_id": step_id,
-                                           "status": "success", "result": result,
-                                           "latency_ms": latency})
+                if replay_of:
+                    source = source_steps[seq]
+                    if source["status"] == "success":
+                        latency = 0
+                        db.update_step(step_id, status="success",
+                                       result_json=source["result"], latency_ms=0)
+                        await self._emit(exec_id, {"type": "step", "seq": seq,
+                                                   "step_id": step_id, "status": "success",
+                                                   "result": source["result"],
+                                                   "replayed": True})
+                    else:
+                        latency = 0
+                        db.update_step(step_id, status="error",
+                                       error=source["error"], latency_ms=0)
+                        await self._emit(exec_id, {"type": "step", "seq": seq,
+                                                   "step_id": step_id, "status": "error",
+                                                   "error": source["error"],
+                                                   "replayed": True})
+                else:
+                    result = await call_tool(server["url"], step.tool, step.args)
+                    latency = int((db.now() - started) * 1000)
+                    db.update_step(step_id, status="success", result_json=result,
+                                   latency_ms=latency)
+                    await self._emit(exec_id, {"type": "step", "seq": seq, "step_id": step_id,
+                                               "status": "success", "result": result,
+                                               "latency_ms": latency})
             except Exception as exc:
                 latency = int((db.now() - started) * 1000)
                 db.update_step(step_id, status="error", error=str(exc), latency_ms=latency)

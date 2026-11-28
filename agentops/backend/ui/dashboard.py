@@ -313,7 +313,8 @@ function renderStep(d) {
   if (d.detail) body += `<div style="color:var(--warn);font-size:12px;margin-top:6px">${esc(d.detail)}</div>`;
   if (d.result) body += `<pre>${esc(d.result)}</pre>`;
   if (d.error) body += `<div style="color:var(--bad);font-size:12px;margin-top:6px">${esc(d.error)}</div>`;
-  if (d.latency_ms != null) body += `<div style="color:var(--dim);font-size:11px;margin-top:4px">${d.latency_ms} ms</div>`;
+  if (d.latency_ms != null) body += `<div style="color:var(--dim);font-size:11px;margin-top:4px">${state.replay ? 'replayed from recorded trace' : d.latency_ms + ' ms (live)'}</div>`;
+  if (d.replayed) body += `<span class="badge" style="color:var(--purple);border-color:var(--purple);margin-top:6px;display:inline-block">replayed output</span>`;
   if (d.status === 'awaiting_approval') body += `<div class="approvals">
     <button class="btn approve" onclick="decide('approve')">Approve</button>
     <button class="btn deny" onclick="decide('deny')">Deny</button></div>`;
@@ -323,10 +324,13 @@ window.decide = async d => {
   await api(`/api/executions/${state.currentExec}/${d}`, { method: 'POST' });
 };
 
-function stream(execId) {
+function stream(execId, replayOf) {
   if (state.es) state.es.close();
   $('timeline').innerHTML = '';
-  $('tl-sub').textContent = 'Execution ' + execId + ' — live via SSE';
+  state.replay = replayOf || null;
+  $('tl-sub').innerHTML = 'Execution ' + execId +
+    (state.replay ? ' — <b style="color:var(--purple)">REPLAY of ' + esc(replayOf) +
+      '</b> (recorded outputs, live permissions)' : ' — live via SSE');
   state.currentExec = execId;
   state.es = new EventSource(`/api/executions/${execId}/events`);
   state.es.onmessage = ev => {
@@ -335,7 +339,8 @@ function stream(execId) {
     if (d.type === 'execution' && ['completed','failed'].includes(d.status)) {
       const note = document.createElement('div');
       note.className = 'empty';
-      note.innerHTML = `Execution <b style="color:${d.status === 'completed' ? 'var(--ok)' : 'var(--bad)'}">${d.status}</b>`;
+      note.innerHTML = `Execution <b style="color:${d.status === 'completed' ? 'var(--ok)' : 'var(--bad)'}">${d.status}</b>` +
+        (state.replay ? ' <span class="badge" style="color:var(--purple);border-color:var(--purple)">replay</span>' : '');
       $('timeline').appendChild(note);
       state.es.close(); state.es = null;
       loadStats();
@@ -381,15 +386,31 @@ async function loadTraces() {
     const div = document.createElement('div');
     div.className = 'exec-row';
     div.innerHTML = `<span style="font-family:ui-monospace,Consolas,monospace">${esc(r.id)}</span>
-      <span style="color:var(--dim)">${esc(r.task.slice(0, 70))}</span>
+      <span style="color:var(--dim)">${esc(r.task.slice(0, 60))}</span>
+      ${r.replay_of ? `<span class="badge" style="color:var(--purple);border-color:var(--purple)">replay of ${esc(r.replay_of)}</span>` : ''}
       <span class="st" style="color:${r.status === 'completed' ? 'var(--ok)' : r.status === 'failed' ? 'var(--bad)' : 'var(--warn)'}">${esc(r.status)}</span>`;
     div.onclick = () => {
       document.querySelectorAll('.nav-item').forEach(x => x.classList.toggle('active', x.dataset.tab === 'timeline'));
       document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
       $('tab-timeline').classList.remove('hidden');
-      stream(r.id);
+      stream(r.id, r.replay_of);
     };
     $('trace-list').appendChild(div);
+    if (!r.replay_of && ['completed', 'failed'].includes(r.status)) {
+      const btn = document.createElement('button');
+      btn.className = 'btn ghost';
+      btn.style.cssText = 'margin-left:8px;font-size:11px;padding:3px 10px;flex-shrink:0';
+      btn.textContent = '↻ Replay';
+      btn.onclick = async ev => {
+        ev.stopPropagation();
+        const rep = await api(`/api/executions/${r.id}/replay`, {method: 'POST'});
+        document.querySelectorAll('.nav-item').forEach(x => x.classList.toggle('active', x.dataset.tab === 'timeline'));
+        document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
+        $('tab-timeline').classList.remove('hidden');
+        stream(rep.id, rep.replay_of);
+      };
+      div.appendChild(btn);
+    }
   });
 }
 
